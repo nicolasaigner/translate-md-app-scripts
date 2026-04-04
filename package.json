@@ -1,30 +1,52 @@
 {
-  "name": "translate-md-app-scripts",
+  "name": "translate-md-gas",
   "version": "1.0.0",
-  "description": "Tradução de arquivos em Markdown usando Google Apps Script",
-  "main": "index.ts",
+  "description": "CLI para traduzir arquivos Markdown em lote usando Google Apps Script como backend de tradução gratuito",
+  "main": "dist/index.js",
+  "bin": {
+    "translate-md-gas": "./dist/index.js"
+  },
+  "files": [
+    "dist/",
+    "docs/gas/",
+    "README.md",
+    "LICENSE"
+  ],
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
+    "build": "tsup",
+    "dev": "tsup --watch",
     "start": "node --experimental-strip-types src/index.ts",
-    "build": "tsc",
-    "dev": "tsc --watch"
+    "prepare": "tsup",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:coverage": "vitest run --coverage"
   },
   "keywords": [
     "translate",
     "markdown",
     "google-apps-script",
+    "cli",
     "typescript",
     "free",
-    "open-source"
+    "open-source",
+    "npx"
   ],
   "author": "Nícolas Aigner",
   "license": "MIT",
   "type": "module",
+  "engines": {
+    "node": ">=18.0.0"
+  },
   "dependencies": {
-    "dotenv": "^17.3.1"
+    "@inquirer/prompts": "^7.0.0",
+    "chalk": "^5.3.0",
+    "commander": "^12.0.0",
+    "dotenv": "^16.0.0"
   },
   "devDependencies": {
-    "@types/node": "^25.3.3",
-    "typescript": "^5.9.3"
+    "@types/node": "^20.0.0",
+    "tsup": "^8.0.0",
+    "typescript": "^5.4.0",
+    "vitest": "^2.0.0"
   }
 }

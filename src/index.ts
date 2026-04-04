@@ -1,185 +1,111 @@
-// TypeScript code para traduzir arquivos Markdown usando um endpoint do Google Apps Script como tradutor.
-// Versão atual do NodeJS v25.7.0
+import { Command } from 'commander';
+import chalk from 'chalk';
+import { loadConfig, validateConfig } from './lib/config.js';
+import type { ConfigOverrides } from './types.js';
+import { runTranslate } from './commands/translate.js';
+import { runSetup } from './commands/setup.js';
+import { testConnection } from './lib/translator.js';
 
-import fs from "fs/promises";
-import path from "path";
-import dotenv from "dotenv";
+const program = new Command();
 
-// Load environment variables from .env file
-dotenv.config();
+program
+  .name('translate-md-gas')
+  .description(
+    'Traduz arquivos Markdown em lote (en → pt-BR) usando Google Apps Script como backend gratuito.'
+  )
+  .version('1.0.0', '-v, --version', 'Exibe a versão atual');
 
-// Cole aqui a URL gerada no Google Apps Script
-const GAS_URL = process.env.GAS_URL || null;
+// ─── Comando: translate (padrão) ─────────────────────────────────────────────
 
-// Delay para evitar estourar a cota de requisições por segundo do GAS
-const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+program
+  .command('translate <caminho>', { isDefault: true })
+  .description('Traduz todos os arquivos .md encontrados no caminho indicado (recursivo)')
+  .option('-o, --overwrite',        'Sobrescreve arquivos já traduzidos (*_pt.md)')
+  .option('-d, --debug',            'Ativa logs detalhados')
+  .option('--gas-url <url>',        'URL do Google Apps Script (substitui a variável GAS_URL do .env)')
+  .option('--source-lang <lang>',   'Idioma de origem (padrão: en)', 'en')
+  .option('--target-lang <lang>',   'Idioma de destino (padrão: pt)', 'pt')
+  .addHelpText('after', `
+Exemplos:
+  $ translate-md-gas translate ./docs
+  $ translate-md-gas translate ./docs --overwrite
+  $ translate-md-gas translate ./docs --target-lang es
+  $ translate-md-gas translate ./docs --gas-url https://script.google.com/macros/s/.../exec
 
-// Limite seguro de caracteres por requisição ao GAS (LanguageApp.translate tem ~5000 chars de limite)
-const CHUNK_SIZE = 4500;
+Saída:
+  Cada arquivo "nome.md" gera "nome_pt.md" no mesmo diretório.
+  Arquivos já traduzidos são ignorados (use --overwrite para forçar).
+  `)
+  .action(async (caminho: string, opts: ConfigOverrides) => {
+    const config = loadConfig(opts);
 
-async function translateChunk(text: string): Promise<string> {
-  const params = new URLSearchParams();
-  params.append("text", text);
-  params.append("source", "en");
-  params.append("target", "pt");
-
-  if (!GAS_URL) {
-    throw new Error("GAS_URL não definido. Verifique seu arquivo .env");
-  }
-
-  const response = await fetch(GAS_URL, {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: params.toString(),
-    redirect: "follow",
-  });
-
-  const responseText = await response.text();
-
-  // Se a resposta contém HTML, o GAS está redirecionando para login (problema de permissão no deployment)
-  if (responseText.trimStart().startsWith("<")) {
-    throw new Error(
-      `O GAS retornou uma página HTML em vez de JSON (status ${response.status}).\n` +
-        `Verifique se o Web App foi reimplantado com "Quem pode acessar: Qualquer pessoa".\n` +
-        `URL: ${GAS_URL}`,
-    );
-  }
-
-  const data = JSON.parse(responseText) as {
-    translated?: string;
-    error?: string;
-  };
-
-  if (data.error) {
-    throw new Error(`GAS retornou erro: ${data.error}`);
-  }
-
-  return data.translated ?? "";
-}
-
-async function translateText(text: string): Promise<string> {
-  // Se o texto couber em um único chunk, traduz direto
-  if (text.length <= CHUNK_SIZE) {
-    return translateChunk(text);
-  }
-
-  // Divide por parágrafos (\n\n) para preservar estrutura do Markdown
-  const paragraphs = text.split(/\n\n/);
-  const chunks: string[] = [];
-  let currentChunk = "";
-
-  for (const paragraph of paragraphs) {
-    // Se um único parágrafo já excede o limite, divide por linha
-    if (paragraph.length > CHUNK_SIZE) {
-      if (currentChunk) {
-        chunks.push(currentChunk.trim());
-        currentChunk = "";
-      }
-      const lines = paragraph.split("\n");
-      for (const line of lines) {
-        if ((currentChunk + "\n" + line).length > CHUNK_SIZE) {
-          if (currentChunk) chunks.push(currentChunk.trim());
-          currentChunk = line;
-        } else {
-          currentChunk = currentChunk ? currentChunk + "\n" + line : line;
-        }
-      }
-      continue;
+    const errors = validateConfig(config);
+    if (errors.length > 0) {
+      console.error(chalk.red('\nErro de configuração:\n'));
+      for (const err of errors) console.error(chalk.red(`  ${err}`));
+      console.error('');
+      process.exit(1);
     }
 
-    const candidate = currentChunk
-      ? currentChunk + "\n\n" + paragraph
-      : paragraph;
-    if (candidate.length > CHUNK_SIZE) {
-      chunks.push(currentChunk.trim());
-      currentChunk = paragraph;
+    if (config.debug) {
+      console.log(chalk.gray('\n[DEBUG] Configuração carregada:'));
+      console.log(chalk.gray(`  GAS_URL:     ${config.gasUrl}`));
+      console.log(chalk.gray(`  sourceLang:  ${config.sourceLang}`));
+      console.log(chalk.gray(`  targetLang:  ${config.targetLang}`));
+      console.log(chalk.gray(`  overwrite:   ${config.overwrite}`));
+    }
+
+    await runTranslate(caminho, config);
+  });
+
+// ─── Comando: setup ───────────────────────────────────────────────────────────
+
+program
+  .command('setup')
+  .description('Assistente interativo para criar e configurar o Google Apps Script')
+  .addHelpText('after', `
+  Guia passo a passo para:
+    1. Criar um projeto gratuito no Google Apps Script
+    2. Colar e configurar o código do Web App
+    3. Publicar com as permissões corretas
+    4. Testar a conexão
+    5. Salvar a URL no arquivo .env
+  `)
+  .action(async () => {
+    await runSetup();
+  });
+
+// ─── Comando: check ───────────────────────────────────────────────────────────
+
+program
+  .command('check')
+  .description('Testa se a conexão com o Google Apps Script está funcionando')
+  .option('--gas-url <url>', 'URL do GAS (substitui a variável GAS_URL do .env)')
+  .action(async (opts: ConfigOverrides) => {
+    const config = loadConfig(opts);
+
+    const errors = validateConfig(config);
+    if (errors.length > 0) {
+      console.error(chalk.red('\nErro de configuração:\n'));
+      for (const err of errors) console.error(chalk.red(`  ${err}`));
+      console.error('');
+      process.exit(1);
+    }
+
+    console.log(chalk.cyan('\nTestando conexão com o Google Apps Script...'));
+    console.log(chalk.gray(`  URL: ${config.gasUrl}\n`));
+
+    const ok = await testConnection(config.gasUrl);
+
+    if (ok) {
+      console.log(chalk.green('  ✓ Conexão bem-sucedida! O GAS está respondendo corretamente.\n'));
     } else {
-      currentChunk = candidate;
+      console.error(chalk.red('  ✗ Falha na conexão. Verifique:'));
+      console.error(chalk.gray('    • Se o Web App está publicado com "Quem pode acessar: Qualquer pessoa"'));
+      console.error(chalk.gray('    • Se a URL está correta no arquivo .env'));
+      console.error(chalk.gray('    • Execute "translate-md-gas setup" para reconfigurar\n'));
+      process.exit(1);
     }
-  }
-
-  if (currentChunk) chunks.push(currentChunk.trim());
-
-  // Traduz cada chunk com delay entre eles para respeitar o rate limit
-  const translated: string[] = [];
-  for (const chunk of chunks) {
-    translated.push(await translateChunk(chunk));
-    if (chunks.length > 1) await delay(1000);
-  }
-
-  return translated.join("\n\n");
-}
-
-// Protege blocos de código Markdown trocando-os por tokens
-function protectCodeBlocks(markdown: string) {
-  const codeBlockRegex = /```[\s\S]*?```/g;
-  const blocks: string[] = [];
-
-  const protectedText = markdown.replace(codeBlockRegex, (match) => {
-    blocks.push(match);
-    return `___CODE_BLOCK_${blocks.length - 1}___`;
   });
 
-  return { protectedText, blocks };
-}
-
-// Reinsere os blocos de código
-function restoreCodeBlocks(translatedText: string, blocks: string[]) {
-  let restored = translatedText;
-  blocks.forEach((block, index) => {
-    // O tradutor pode colocar espaços ao redor do token, o regex lida com isso
-    const tokenRegex = new RegExp(`___CODE_BLOCK_${index}___`, "g");
-    restored = restored.replace(tokenRegex, block);
-  });
-  return restored;
-}
-
-async function processFile(filePath: string) {
-  console.log(`Lendo: ${filePath}`);
-  const content = await fs.readFile(filePath, "utf-8");
-
-  // 1. Isola o código fonte para não ser traduzido
-  const { protectedText, blocks } = protectCodeBlocks(content);
-
-  // 2. Traduz o texto
-  // Nota: O payload máximo do GAS é em torno de 50MB, mas o translate tem limite de caracteres por request.
-  // Se seus arquivos MD forem massivos (+5000 caracteres), será necessário fazer um chunking do 'protectedText' separando por quebras de linha dupla (\n\n).
-  console.log(`Traduzindo...`);
-  const translatedText = await translateText(protectedText);
-
-  // 3. Devolve os blocos de código
-  const finalContent = restoreCodeBlocks(translatedText, blocks);
-
-  // 4. Salva com um sufixo ou sobrescreve (aqui estamos criando uma cópia _pt.md)
-  const ext = path.extname(filePath);
-  const newFilePath = filePath.replace(ext, `_pt${ext}`);
-
-  await fs.writeFile(newFilePath, finalContent, "utf-8");
-  console.log(`Salvo em: ${newFilePath}`);
-}
-
-async function translateDirectory(dirPath: string) {
-  const entries = await fs.readdir(dirPath, { withFileTypes: true });
-
-  for (const entry of entries) {
-    const fullPath = path.join(dirPath, entry.name);
-
-    if (entry.isDirectory()) {
-      await translateDirectory(fullPath); // Recursividade para subpastas
-    } else if (entry.isFile() && fullPath.endsWith(".md")) {
-      // Ignora arquivos que já foram traduzidos
-      if (!fullPath.endsWith("_pt.md")) {
-        await processFile(fullPath);
-        await delay(1500); // 1.5s de delay para respeitar o rate limit do GAS
-      }
-    }
-  }
-}
-
-// Execução
-// import.meta.dirname aponta para src/, então subimos um nível para chegar à raiz do projeto
-const targetDirectory = path.join(import.meta.dirname, "../markdown-files");
-
-translateDirectory(targetDirectory)
-  .then(() => console.log("Processo finalizado com sucesso!"))
-  .catch((err) => console.error("Erro na execução:", err));
+program.parse(process.argv);

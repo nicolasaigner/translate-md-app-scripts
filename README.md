@@ -118,25 +118,59 @@ Edite o `.env`:
 GAS_URL=https://script.google.com/macros/s/SEU_CODIGO_AQUI/exec
 ```
 
-### 2.3 Colocar os arquivos para traduzir
-
-Coloque os arquivos `.md` que deseja traduzir dentro da pasta `markdown-files/`. Subpastas são processadas automaticamente.
-
-```
-markdown-files/
-├── README.md
-├── GUIDE.md
-└── api/
-    └── reference.md
-```
-
 ### 2.4 Executar
 
 ```bash
-npm start
+npm run start -- <caminho/para/sua/pasta/markdown-files>
+```
+
+Por exemplo, no Windows 11, usando o PowerShell:
+
+```powershell
+npm run start -- "C:\Users\<seu-usuario>\pasta-com-md"
+```
+
+Caso queira passar a variável de ambiente `GAS_URL` diretamente pela linha de comando, sem usar o `.env`, use:
+
+Ambiente Windows (PowerShell):
+
+```powershell
+set GAS_URL="https://script.google.com/macros/s/<token>/exec" && npm run start -- "C:\Users\<seu-usuario>\pasta-com-md"
+```
+
+Ambiente Linux/macOS:
+
+```bash
+GAS_URL="https://script.google.com/macros/s/<token>/exec" npm run start -- "caminho/para/sua/pasta/markdown-files"
 ```
 
 Para cada arquivo `nome.md` encontrado, será gerado um `nome_pt.md` na mesma pasta.
+
+Para sobrescrever traduções já existentes (`*_pt.md`), use:
+
+```powershell
+npm run start -- "C:\Users\<seu-usuario>\pasta-com-md" -- --overwrite
+```
+
+> Observação: ao usar `npm run`, prefira o segundo `--` antes de flags (`--overwrite`) para o npm não interpretar isso como configuração interna.
+
+Caso queira ativar logs de debug detalhados, use:
+
+```powershell
+npm run start -- "C:\Users\<seu-usuario>\pasta-com-md" -- --debug
+```
+
+Caso queira forçar também a tradução de arquivos já traduzidos, use ambos os flags:
+
+```powershell
+npm run start -- "C:\Users\<seu-usuario>\pasta-com-md" -- --overwrite --debug
+```
+
+Ou no arquivo .env, defina:
+
+```env
+DEBUG=true
+```
 
 ---
 
@@ -209,13 +243,13 @@ E substituir por:
 
 Ou use os scripts abaixo para corrigir automaticamente via terminal:
 
-**PowerShell 7.5 — arquivo individual:**
+**PowerShell — arquivo individual:**
 
 ```powershell
 (Get-Content "caminho\para\seu\arquivo.md") -replace '(\|[^\n]*\|)(\s*\n\s*)(\|[^\n]*\|)', '$1`n$3' | Set-Content "caminho\para\seu\arquivo.md"
 ```
 
-**PowerShell 7.5 — todos os arquivos recursivamente:**
+**PowerShell — todos os arquivos recursivamente:**
 
 ```powershell
 Get-ChildItem -Path "caminho\para\seus\arquivos\*.md" -Recurse | ForEach-Object {
