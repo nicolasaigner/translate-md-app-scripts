@@ -134,52 +134,57 @@ function restoreCodeBlocks(translatedText: string, blocks: string[]) {
   return restored;
 }
 
-async function processFile(filePath: string) {
+async function processFile(filePath: string, inputBase?: string, outputBase?: string) {
   console.log(`Lendo: ${filePath}`);
   const content = await fs.readFile(filePath, "utf-8");
 
-  // 1. Isola o código fonte para não ser traduzido
   const { protectedText, blocks } = protectCodeBlocks(content);
 
-  // 2. Traduz o texto
-  // Nota: O payload máximo do GAS é em torno de 50MB, mas o translate tem limite de caracteres por request.
-  // Se seus arquivos MD forem massivos (+5000 caracteres), será necessário fazer um chunking do 'protectedText' separando por quebras de linha dupla (\n\n).
   console.log(`Traduzindo...`);
   const translatedText = await translateText(protectedText);
 
-  // 3. Devolve os blocos de código
   const finalContent = restoreCodeBlocks(translatedText, blocks);
 
-  // 4. Salva com um sufixo ou sobrescreve (aqui estamos criando uma cópia _pt.md)
-  const ext = path.extname(filePath);
-  const newFilePath = filePath.replace(ext, `_pt${ext}`);
+  let newFilePath: string;
+  if (inputBase && outputBase) {
+    // Espelha estrutura de pastas em outputBase com o mesmo nome de arquivo
+    const relative = path.relative(inputBase, filePath);
+    newFilePath = path.join(outputBase, relative);
+    await fs.mkdir(path.dirname(newFilePath), { recursive: true });
+  } else {
+    const ext = path.extname(filePath);
+    newFilePath = filePath.replace(ext, `_pt${ext}`);
+  }
 
   await fs.writeFile(newFilePath, finalContent, "utf-8");
   console.log(`Salvo em: ${newFilePath}`);
 }
 
-async function translateDirectory(dirPath: string) {
+async function translateDirectory(dirPath: string, inputBase?: string, outputBase?: string) {
   const entries = await fs.readdir(dirPath, { withFileTypes: true });
 
   for (const entry of entries) {
     const fullPath = path.join(dirPath, entry.name);
 
     if (entry.isDirectory()) {
-      await translateDirectory(fullPath); // Recursividade para subpastas
+      await translateDirectory(fullPath, inputBase, outputBase);
     } else if (entry.isFile() && fullPath.endsWith(".md")) {
-      // Ignora arquivos que já foram traduzidos
       if (!fullPath.endsWith("_pt.md")) {
-        await processFile(fullPath);
-        await delay(1500); // 1.5s de delay para respeitar o rate limit do GAS
+        await processFile(fullPath, inputBase, outputBase);
+        await delay(1500);
       }
     }
   }
 }
 
 // Execução
-// import.meta.dirname aponta para src/, então subimos um nível para chegar à raiz do projeto
-const targetDirectory = path.join(import.meta.dirname, "../markdown-files");
+// args: node src/index.ts [inputDir] [outputDir]
+// sem args: usa ../markdown-files com sufixo _pt.md (comportamento original)
+const [,, argInput, argOutput] = process.argv;
 
-translateDirectory(targetDirectory)
+const inputBase = argInput ? path.resolve(argInput) : path.join(import.meta.dirname, "../markdown-files");
+const outputBase = argOutput ? path.resolve(argOutput) : undefined;
+
+translateDirectory(inputBase, inputBase, outputBase)
   .then(() => console.log("Processo finalizado com sucesso!"))
   .catch((err) => console.error("Erro na execução:", err));
